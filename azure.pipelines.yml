@@ -43,11 +43,24 @@ steps:
   - script: |
       python -m playwright install --with-deps
     displayName: 'Install Playwright Browsers'
-
+    
   - script: |
-      python -m playwright test tests --browser=${{ parameters.browser }} --headed=${{ parameters.headless }}
-    displayName: 'Run Playwright Tests'
+      mkdir -p reports
+
+      if [ "${{ parameters.testSuite }}" = "all" ]; then
+        pytest \
+          --junitxml=reports/results.xml \
+          --html=reports/report.html \
+          --self-contained-html
+      else
+        pytest \
+          -m ${{ parameters.testSuite }} \
+          --junitxml=reports/results.xml \
+          --html=reports/report.html \
+          --self-contained-html
+      fi
+    displayName: Run Playwright Tests
     env:
-      BROWSER: $(browser)
-      TEST_SUITE: $(testSuite)
-      HEADLESS: $(headless)
+      BASE_URL: "https://the-internet.herokuapp.com/"
+      BROWSER: ${{ parameters.browser }}
+      HEADLESS: "true"
