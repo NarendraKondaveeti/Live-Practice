@@ -61,6 +61,5 @@ steps:
       fi
     displayName: Run Playwright Tests
     env:
-      BASE_URL: "https://the-internet.herokuapp.com/"
       BROWSER: ${{ parameters.browser }}
-      HEADLESS: "true"
+      HEADLESS: ${{parameters.headless}}
