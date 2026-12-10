@@ -19,11 +19,13 @@ parameters:
   type: string
   default: 'tests/'
 
-pool:
+variables:
   ${{ if eq(parameters.headedMode, true) }}:
-    name: 'Default'
+    poolName: 'Default'
   ${{ if eq(parameters.headedMode, false) }}:
-    vmImage: 'ubuntu-latest'
+    poolName: 'Azure Pipelines'
+
+pool: $(poolName)
 
 steps:
 - task: UsePythonVersion@0
@@ -39,11 +41,11 @@ steps:
 
 - script: pytest ${{ parameters.testSuite }} --headed --browser=${{ parameters.browser }} --alluredir=allure-results
   condition: eq('${{ parameters.headedMode }}', 'true')
-  displayName: 'Run Pytest Suite (Headed - Local Agent)'
+  displayName: 'Run Playwright Suite (Headed - Local Agent)'
 
 - script: pytest ${{ parameters.testSuite }} --browser=${{ parameters.browser }} --alluredir=allure-results
   condition: eq('${{ parameters.headedMode }}', 'false')
-  displayName: 'Run Pytest Suite (Headless - Cloud Agent)'
+  displayName: 'Run Playwright Suite (Headless - Cloud Agent)'
 
 - task: PublishBuildArtifacts@1
   condition: always()
