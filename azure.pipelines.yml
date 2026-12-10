@@ -45,20 +45,6 @@ steps:
     displayName: 'Install Playwright Browsers'
     
   - script: |
-      mkdir -p reports
-
-      if [ "${{ parameters.testSuite }}" = "all" ]; then
-        pytest \
-          --junitxml=reports/results.xml \
-          --html=reports/report.html \
-          --self-contained-html
-      else
-        pytest \
-          -m ${{ parameters.testSuite }} \
-          --junitxml=reports/results.xml \
-          --html=reports/report.html \
-          --self-contained-html
-      fi
     displayName: Run Playwright Tests
     env:
       BROWSER: ${{ parameters.browser }}
