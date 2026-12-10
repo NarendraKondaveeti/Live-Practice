@@ -1,26 +1,27 @@
 parameters:
-- name: browser
-  displayName: "Select Browser"
-  type: string
-  default: chromium
-  values:
-    - chromium
-    - firefox
-    - webkit
+  - name: browser
+    displayName: 'Select Browser'
+    type: string
+    default: chromium
+    values:
+      - chromium
+      - firefox
+      - webkit
 
-- name: testSuite
-  type: string
-  default: all
-  values:
-    - all
-    - smoke
-    - regression
-    - sanity
+  - name: testSuite
+    displayName: 'Test Suite'
+    type: string
+    default: all
+    values:
+      - all
+      - smoke
+      - regression
+      - sanity
 
-- name: headless
-  displayName: "Run in Headless Mode"
-  type: boolean
-  default: false
+  - name: headless
+    displayName: 'Run in Headless Mode'
+    type: boolean
+    default: false
 
 trigger:
   - main
@@ -29,27 +30,24 @@ pool:
   vmImage: 'ubuntu-latest'
 
 steps:
-- task: UsePythonVersion@0
-  displayName: 'Use Python 3.12'
-  inputs:
-    versionSpec: '3.12'
+  - task: UsePythonVersion@0
+    inputs:
+      versionSpec: '3.12'
+    displayName: 'Use Python 3.12'
 
-- script: |
-    python -m pip install --upgrade pip
-    python -m playwright --version
-    python --version
-    pip install -r requirements.txt
-  displayName: 'Install Python Dependencies'
+  - script: |
+      python -m pip install --upgrade pip
+      pip install -r requirements.txt
+    displayName: 'Install Python Dependencies'
 
-- script: |
-    python -m playwright install --with-deps
-  displayName: 'Install Playwright Browsers'
+  - script: |
+      python -m playwright install --with-deps
+    displayName: 'Install Playwright Browsers'
 
-- script: |
-    python -m playwright test --browser=$(browser) --headed=$(headless)
-  displayName: 'Run Playwright Tests'
-
-env:
-  BROWSER: $(browser)
-  TEST_SUITE: $(testSuite)
-  HEADLESS: $(headless)
+  - script: |
+      python -m playwright test --browser=$(browser) --headed=$(headless)
+    displayName: 'Run Playwright Tests'
+    env:
+      BROWSER: $(browser)
+      TEST_SUITE: $(testSuite)
+      HEADLESS: $(headless)
