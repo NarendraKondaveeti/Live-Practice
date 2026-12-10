@@ -1,56 +1,57 @@
-trigger:
-- main
-
 parameters:
-- name: headedMode
-  displayName: 'Run in Headed Mode (Local Agent)'
-  type: boolean
-  default: false
-- name: browser
-  displayName: 'Target Browser'
-  type: string
-  default: 'chromium'
-  values:
-  - chromium
-  - firefox
-  - webkit
-- name: testSuite
-  displayName: 'Test Suite Path'
-  type: string
-  default: 'tests/'
+  - name: browser
+    displayName: 'Select Browser'
+    type: string
+    default: chromium
+    values:
+      - chromium
+      - firefox
+      - webkit
 
-variables:
-  ${{ if eq(parameters.headedMode, true) }}:
-    poolName: 'Default'
-  ${{ if eq(parameters.headedMode, false) }}:
-    poolName: 'Azure Pipelines'
+  - name: testSuite
+    displayName: 'Test Suite'
+    type: string
+    default: all
+    values:
+      - all
+      - smoke
+      - regression
+      - sanity
 
-pool: $(poolName)
+  - name: headless
+    displayName: 'Run in Headless Mode'
+    type: boolean
+    default: false
+
+trigger:
+  - main
+
+pool:
+  vmImage: 'ubuntu-latest'
 
 steps:
-- task: UsePythonVersion@0
-  inputs:
-    versionSpec: '3.13'
-  displayName: 'Set up Python'
+  - task: UsePythonVersion@0
+    inputs:
+      versionSpec: '3.12'
+    displayName: 'Use Python 3.12'
 
-- script: |
-    python -m pip install --upgrade pip
-    pip install -r requirements.txt
-    playwright install ${{ parameters.browser }}
-  displayName: 'Install dependencies and browser'
+  - script: |
+      python -m pip install --upgrade pip
+      pip install -r requirements.txt
+    displayName: 'Install Python Dependencies'
 
-- script: pytest ${{ parameters.testSuite }} --headed --browser=${{ parameters.browser }} --alluredir=allure-results
-  condition: eq('${{ parameters.headedMode }}', 'true')
-  displayName: 'Run Playwright Suite (Headed - Local Agent)'
+  - script: |
+      python -m playwright install --with-deps
+    displayName: 'Install Playwright Browsers'
 
-- script: pytest ${{ parameters.testSuite }} --browser=${{ parameters.browser }} --alluredir=allure-results
-  condition: eq('${{ parameters.headedMode }}', 'false')
-  displayName: 'Run Playwright Suite (Headless - Cloud Agent)'
-
-- task: PublishBuildArtifacts@1
-  condition: always()
-  inputs:
-    PathtoPublish: 'allure-results'
-    ArtifactName: 'allure-results'
-    publishLocation: 'Container'
-  displayName: 'Publish Allure Test Results'
+  - script: |
+      if [ "$TEST_SUITE" = "all" ]; then
+        xvfb-run --auto-servernum --server-args='-screen 0, 1280x1024x24' pytest -s
+      else
+        xvfb-run --auto-servernum --server-args='-screen 0, 1280x1024x24' pytest -s -m "$TEST_SUITE"
+      fi
+    displayName: 'Run Playwright Tests'
+    env:
+      BROWSER: ${{ parameters.browser }}
+      HEADLESS: ${{ parameters.headless }}
+      TEST_SUITE: ${{ parameters.testSuite }}
