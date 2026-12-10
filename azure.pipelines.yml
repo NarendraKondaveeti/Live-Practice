@@ -43,9 +43,15 @@ steps:
   - script: |
       python -m playwright install --with-deps
     displayName: 'Install Playwright Browsers'
-    
+
   - script: |
-    displayName: Run Playwright Tests
+      if [ "$TEST_SUITE" = "all" ]; then
+        xvfb-run --auto-servernum --server-args='-screen 0, 1280x1024x24' pytest -s
+      else
+        xvfb-run --auto-servernum --server-args='-screen 0, 1280x1024x24' pytest -s -m "$TEST_SUITE"
+      fi
+    displayName: 'Run Playwright Tests'
     env:
       BROWSER: ${{ parameters.browser }}
-      HEADLESS: ${{parameters.headless}}
+      HEADLESS: ${{ parameters.headless }}
+      TEST_SUITE: ${{ parameters.testSuite }}

@@ -21,7 +21,7 @@ def pytest_addoption(parser):
 @pytest.fixture(scope="session")
 def browser(request):
     env_browser = os.environ.get("BROWSER")
-    browser_type = request.config.getoption("--browser") or env_browser or config.get("browser")
+    browser_type = request.config.getoption("--browser") or env_browser or config.get("browser", "chromium")
 
     slow_mo_opt = request.config.getoption("--slow_mo")
     env_slow_mo = os.environ.get("SLOW_MO")
@@ -35,6 +35,8 @@ def browser(request):
         headless = _parse_bool(env_headless, default=False)
     else:
         headless = _parse_bool(config.get("headless"), default=False)
+
+    print(f"\n[Playwright Config] Browser: {browser_type} | Headless: {headless} | SlowMo: {slow_mo}")
 
     with sync_playwright() as p:
         if browser_type == "chromium":
