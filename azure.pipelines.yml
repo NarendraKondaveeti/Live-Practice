@@ -45,7 +45,7 @@ steps:
     displayName: 'Install Playwright Browsers'
 
   - script: |
-      python -m playwright test --browser=$(browser) --headed=$(headless)
+      python -m playwright test --browser=${{ parameters.browser }} --headed=${{ parameters.headless }}
     displayName: 'Run Playwright Tests'
     env:
       BROWSER: $(browser)
