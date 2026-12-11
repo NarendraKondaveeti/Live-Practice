@@ -44,13 +44,23 @@ steps:
       versionSpec: '3.12'
     displayName: 'Use Python 3.12'
 
+  - task: Cache@2
+    inputs:
+      key: 'pip | "$(Agent.OS)" | requirements.txt'
+      restoreKeys: |
+        pip | "$(Agent.OS)"
+      path: $(Pipeline.Workspace)/.pip-cache
+    displayName: 'Cache Pip Packages'
+
   - script: |
-      python -m pip install --upgrade pip --timeout 60 --retries 5
-      pip install --timeout 60 --retries 5 -r requirements.txt
-      pip install --timeout 60 --retries 5 pytest-html allure-pytest
+      set -e
+      export PIP_CACHE_DIR="$(Pipeline.Workspace)/.pip-cache"
+      pip install --cache-dir "$PIP_CACHE_DIR" --retries 2 --timeout 20 -r requirements.txt
+      pip install --cache-dir "$PIP_CACHE_DIR" --retries 2 --timeout 20 pytest-html allure-pytest
     displayName: 'Install Python & Reporting Dependencies'
 
   - script: |
+      set -e
       python -m playwright install --with-deps
     displayName: 'Install Playwright Browsers'
 
