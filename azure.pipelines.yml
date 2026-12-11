@@ -53,10 +53,10 @@ steps:
     displayName: 'Cache Pip Packages'
 
   - script: |
-      set -e
-      export PIP_CACHE_DIR="$(Pipeline.Workspace)/.pip-cache"
-      pip install --cache-dir "$PIP_CACHE_DIR" --retries 2 --timeout 20 -r requirements.txt
-      pip install --cache-dir "$PIP_CACHE_DIR" --retries 2 --timeout 20 pytest-html allure-pytest
+        set -e
+        export PIP_CACHE_DIR="$(Pipeline.Workspace)/.pip-cache"
+        pip install --cache-dir "$PIP_CACHE_DIR" --retries 3 --timeout 60 -r requirements.txt
+        pip install --cache-dir "$PIP_CACHE_DIR" --retries 3 --timeout 60 pytest playwright pytest-html allure-pytest
     displayName: 'Install Python & Reporting Dependencies'
 
   - script: |
