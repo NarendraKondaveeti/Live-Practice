@@ -29,12 +29,24 @@ pool:
   vmImage: ubuntu-latest
 
 variables:
-  pythonFeed: 'YOUR_PROJECT/YOUR_FEED'
+  pythonFeed: '$(System.TeamProject)/python-ci'
   pipCacheDir: $(Pipeline.Workspace)/.pip-cache
   reportsDir: $(Build.ArtifactStagingDirectory)/reports
   reportFilesFound: 'false'
 
 steps:
+  - bash: |
+      set -euo pipefail
+      case "${PYTHON_FEED:-}" in
+        ''|*YOUR_PROJECT*|*YOUR_FEED*|*'$('*)
+          echo '##vso[task.logissue type=error]Set pythonFeed to an existing Azure Artifacts feed. The default expects python-ci in this pipeline project.'
+          exit 1
+          ;;
+      esac
+    displayName: Validate Python feed setting
+    env:
+      PYTHON_FEED: $(pythonFeed)
+
   - task: UsePythonVersion@0
     displayName: Use Python 3.12
     inputs:
@@ -64,6 +76,11 @@ steps:
 
       # Respect a configured pip CA bundle. Otherwise use Ubuntu's trust store.
       export PIP_CERT="${PIP_CERT:-/etc/ssl/certs/ca-certificates.crt}"
+
+      if [[ -z "${PIP_INDEX_URL:-}" ]]; then
+        echo '##vso[task.logissue type=error]PipAuthenticate did not supply a package index. Check the feed configuration and pipeline permissions.'
+        exit 1
+      fi
 
       python -m pip --version
       python -m pip install --retries 3 --timeout 60 \
