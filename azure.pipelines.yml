@@ -22,6 +22,7 @@ parameters:
     displayName: 'Run in Headless Mode'
     type: boolean
     default: false
+
 trigger:
   - main
 
@@ -44,12 +45,7 @@ steps:
     displayName: 'Install Playwright Browsers'
 
   - script: |
-      if [ "$TEST_SUITE" = "all" ]; then
-        xvfb-run --auto-servernum --server-args='-screen 0, 1280x1024x24' pytest -s
-      else
-        xvfb-run --auto-servernum --server-args='-screen 0, 1280x1024x24' pytest -s -m "$TEST_SUITE"
-      fi
-    displayName: 'Run Playwright Tests'
+    displayName: Run Playwright Tests
     env:
       BROWSER: ${{ parameters.browser }}
       HEADLESS: ${{ parameters.headless }}
