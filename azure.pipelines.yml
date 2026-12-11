@@ -23,6 +23,15 @@ parameters:
     type: boolean
     default: false
 
+  - name: reportType
+    displayName: 'Report Type'
+    type: string
+    default: both
+    values:
+      - both
+      - html
+      - allure
+
 trigger:
   - main
 
@@ -38,20 +47,40 @@ steps:
   - script: |
       python -m pip install --upgrade pip
       pip install -r requirements.txt
-    displayName: 'Install Python Dependencies'
+      pip install pytest-html allure-pytest
+    displayName: 'Install Python & Reporting Dependencies'
 
   - script: |
       python -m playwright install --with-deps
     displayName: 'Install Playwright Browsers'
 
   - script: |
-      if [ "$TEST_SUITE" = "all" ]; then
-        xvfb-run --auto-servernum --server-args='-screen 0, 1280x1024x24' pytest -s
-      else
-        xvfb-run --auto-servernum --server-args='-screen 0, 1280x1024x24' pytest -s -m "$TEST_SUITE"
+      mkdir -p reports/allure-results
+
+      REPORT_ARGS=""
+      if [ "$REPORT_TYPE" = "html" ] || [ "$REPORT_TYPE" = "both" ]; then
+        REPORT_ARGS="$REPORT_ARGS --html=reports/report.html --self-contained-html"
       fi
-    displayName: 'Run Playwright Tests'
+      if [ "$REPORT_TYPE" = "allure" ] || [ "$REPORT_TYPE" = "both" ]; then
+        REPORT_ARGS="$REPORT_ARGS --alluredir=reports/allure-results"
+      fi
+
+      if [ "$TEST_SUITE" = "all" ]; then
+        xvfb-run --auto-servernum --server-args='-screen 0, 1280x1024x24' pytest -s $REPORT_ARGS
+      else
+        xvfb-run --auto-servernum --server-args='-screen 0, 1280x1024x24' pytest -s -m "$TEST_SUITE" $REPORT_ARGS
+      fi
+    displayName: 'Run Playwright Tests with Reports'
     env:
       BROWSER: ${{ parameters.browser }}
       HEADLESS: ${{ parameters.headless }}
       TEST_SUITE: ${{ parameters.testSuite }}
+      REPORT_TYPE: ${{ parameters.reportType }}
+
+  - task: PublishBuildArtifacts@1
+    condition: always()
+    inputs:
+      PathtoPublish: 'reports'
+      ArtifactName: 'playwright-reports'
+      publishLocation: 'Container'
+    displayName: 'Publish HTML & Allure Reports'
