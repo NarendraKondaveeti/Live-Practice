@@ -83,11 +83,57 @@ steps:
       fi
 
       python -m pip --version
-      python -m pip install --retries 3 --timeout 60 \
-        -r requirements.txt pytest playwright pytest-html allure-pytest
+      if python -m pip install --retries 3 --timeout 60 \
+        -r requirements.txt pytest playwright pytest-html allure-pytest; then
+        exit 0
+      else
+        install_status=$?
+      fi
+
+      # Diagnose the feed only after an install failure.
+      python - <<'PYTHON'
+      import base64
+      import os
+      import ssl
+      from urllib.error import HTTPError, URLError
+      from urllib.parse import unquote, urlsplit
+      from urllib.request import HTTPSHandler, HTTPRedirectHandler, Request, build_opener
+
+
+      class NoRedirect(HTTPRedirectHandler):
+          def redirect_request(self, req, fp, code, msg, headers, newurl):
+              return None
+
+
+      index = urlsplit(os.environ["PIP_INDEX_URL"])
+      if index.scheme != "https" or index.hostname != "pkgs.dev.azure.com" or not index.password:
+          print("Feed probe skipped. Expected an authenticated Azure Artifacts HTTPS index.")
+          raise SystemExit(0)
+
+      user = unquote(index.username or "")
+      password = unquote(index.password)
+      token = base64.b64encode(f"{user}:{password}".encode()).decode("ascii")
+      endpoint = f"https://pkgs.dev.azure.com{index.path.rstrip('/')}/pytest/"
+      request = Request(endpoint, headers={"Authorization": f"Basic {token}"})
+      opener = build_opener(
+          NoRedirect(), HTTPSHandler(context=ssl.create_default_context(cafile=os.environ["PIP_CERT"]))
+      )
+      try:
+          with opener.open(request, timeout=20) as response:
+              print(f"Azure Artifacts pytest endpoint returned HTTP {response.status}.")
+              print("Check PyPI upstream health and whether this feed exposes pytest versions.")
+      except HTTPError as error:
+          print(f"Azure Artifacts pytest endpoint returned HTTP {error.code}.")
+          if error.code in (401, 403):
+              print("Check the pipeline build identity's feed permissions.")
+          elif error.code == 404:
+              print("Verify the feed scope and name, PyPI upstream, and build identity permissions.")
+      except (URLError, TimeoutError) as error:
+          print(f"Azure Artifacts pytest endpoint could not be reached ({type(error).__name__}).")
+      PYTHON
+      exit "$install_status"
     displayName: Install Python and reporting dependencies
     workingDirectory: $(Build.SourcesDirectory)
-    retryCountOnTaskFailure: 2
     env:
       PIP_CACHE_DIR: $(pipCacheDir)
 
