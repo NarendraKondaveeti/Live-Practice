@@ -31,6 +31,7 @@ pool:
 variables:
   reportsDir: $(Build.ArtifactStagingDirectory)/reports
   reportFilesFound: 'false'
+  allureAvailable: 'false'
 
 steps:
   - task: UsePythonVersion@0
@@ -41,20 +42,19 @@ steps:
   - bash: |
       set -euo pipefail
 
-      dependencies=(-r requirements.txt)
-      case "$REPORT_TYPE" in
-        html|both) dependencies+=(pytest-html) ;;
-      esac
-      case "$REPORT_TYPE" in
-        allure|both) dependencies+=(allure-pytest) ;;
-      esac
-
-      python -m pip --disable-pip-version-check install --timeout 60 --retries 3 \
-        "${dependencies[@]}"
-    displayName: Install Python and reporting dependencies
+      python -m pip --disable-pip-version-check install --timeout 60 --retries 3 -r requirements.txt
+    displayName: Install project dependencies
     workingDirectory: $(Build.SourcesDirectory)
-    env:
-      REPORT_TYPE: ${{ parameters.reportType }}
+
+  - ${{ if ne(parameters.reportType, 'html') }}:
+    - bash: |
+        if python -m pip show allure-pytest >/dev/null 2>&1 ||
+           python -m pip --disable-pip-version-check install --timeout 30 --retries 2 allure-pytest; then
+          echo '##vso[task.setvariable variable=allureAvailable]true'
+        else
+          echo '##vso[task.logissue type=warning]Allure plugin unavailable. Publishing the HTML test summary when tests produce results.'
+        fi
+      displayName: Prepare Allure reporting
 
   - bash: |
       set -euo pipefail
@@ -65,22 +65,14 @@ steps:
       set -euo pipefail
       mkdir -p "$REPORTS_DIR"
 
-      pytest_args=(-s)
+      pytest_args=(-s "--junitxml=$REPORTS_DIR/junit.xml")
       if [[ "$TEST_SUITE" != all ]]; then
         pytest_args+=(-m "$TEST_SUITE")
       fi
 
-      case "$REPORT_TYPE" in
-        html|both)
-          pytest_args+=("--html=$REPORTS_DIR/report.html" --self-contained-html)
-          ;;
-      esac
-
-      case "$REPORT_TYPE" in
-        allure|both)
-          pytest_args+=("--alluredir=$REPORTS_DIR/allure-results")
-          ;;
-      esac
+      if [[ "$ALLURE_AVAILABLE" == true ]]; then
+        pytest_args+=("--alluredir=$REPORTS_DIR/allure-results")
+      fi
 
       # The project's browser fixtures read BROWSER and HEADLESS.
       export HEADLESS="${HEADLESS,,}"
@@ -96,8 +88,47 @@ steps:
       BROWSER: ${{ parameters.browser }}
       HEADLESS: '${{ parameters.headless }}'
       TEST_SUITE: ${{ parameters.testSuite }}
-      REPORT_TYPE: ${{ parameters.reportType }}
+      ALLURE_AVAILABLE: $(allureAvailable)
       REPORTS_DIR: $(reportsDir)
+
+  - bash: |
+      set -euo pipefail
+      if [[ "$REPORT_TYPE" == allure && "$ALLURE_AVAILABLE" == true ]]; then
+        exit 0
+      fi
+      [[ -s "$REPORTS_DIR/junit.xml" ]] || exit 0
+      python - "$REPORTS_DIR" <<'PYTHON'
+      from html import escape
+      from pathlib import Path
+      import sys
+      import xml.etree.ElementTree as ET
+
+      folder = Path(sys.argv[1])
+      rows = []
+      for case in ET.parse(folder / "junit.xml").iter("testcase"):
+          status, detail = "Passed", ""
+          for tag, label in (("error", "Error"), ("failure", "Failed"), ("skipped", "Skipped")):
+              result = case.find(tag)
+              if result is not None:
+                  status, detail = label, result.text or result.get("message", "")
+                  break
+          name = " :: ".join(filter(None, (case.get("classname"), case.get("name"))))
+          rows.append(f"<tr><td>{escape(name)}</td><td>{status}</td><td><pre>{escape(detail)}</pre></td></tr>")
+      report = (
+          '<!doctype html><html lang="en"><meta charset="utf-8"><title>Playwright results</title>'
+          '<style>body{font:16px system-ui;margin:2rem}th,td{padding:.5rem;border:1px solid #aaa;'
+          'vertical-align:top}table{border-collapse:collapse}pre{white-space:pre-wrap;margin:0}</style>'
+          '<h1>Playwright results</h1><table><thead><tr><th>Test</th><th>Status</th>'
+          '<th>Details</th></tr></thead><tbody>' + "".join(rows) + '</tbody></table></html>'
+      )
+      (folder / "report.html").write_text(report, encoding="utf-8")
+      PYTHON
+    displayName: Generate HTML summary
+    condition: succeededOrFailed()
+    env:
+      REPORTS_DIR: $(reportsDir)
+      REPORT_TYPE: ${{ parameters.reportType }}
+      ALLURE_AVAILABLE: $(allureAvailable)
 
   - ${{ if ne(parameters.reportType, 'html') }}:
     - bash: |
@@ -113,7 +144,7 @@ steps:
         npx --yes --package=allure-commandline@2 allure generate \
           "$results_dir" --output "$REPORTS_DIR/allure-report" --clean
       displayName: Generate Allure HTML report
-      condition: succeededOrFailed()
+      condition: and(succeededOrFailed(), eq(variables['allureAvailable'], 'true'))
       env:
         REPORTS_DIR: $(reportsDir)
 
