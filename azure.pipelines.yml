@@ -90,7 +90,7 @@ steps:
       REPORT_TYPE: ${{ parameters.reportType }}
 
   - task: PublishBuildArtifacts@1
-    condition: always()
+    condition: succeededOrFailed()
     inputs:
       PathtoPublish: 'reports'
       ArtifactName: 'playwright-reports'
