@@ -1,222 +1,56 @@
 parameters:
   - name: browser
-    displayName: Select Browser
+    displayName: 'Select Browser'
     type: string
     default: chromium
-    values: [chromium, firefox, webkit]
+    values:
+      - chromium
+      - firefox
+      - webkit
 
   - name: testSuite
-    displayName: Test Suite
+    displayName: 'Test Suite'
     type: string
     default: all
-    values: [all, smoke, regression, sanity]
+    values:
+      - all
+      - smoke
+      - regression
+      - sanity
 
   - name: headless
-    displayName: Run in Headless Mode
+    displayName: 'Run in Headless Mode'
     type: boolean
     default: false
-
-  - name: reportType
-    displayName: Report Type
-    type: string
-    default: both
-    values: [both, html, allure]
-
 trigger:
   - main
 
 pool:
-  vmImage: ubuntu-latest
-
-variables:
-  pythonFeed: '$(System.TeamProject)/python-ci'
-  pipCacheDir: $(Pipeline.Workspace)/.pip-cache
-  reportsDir: $(Build.ArtifactStagingDirectory)/reports
-  reportFilesFound: 'false'
+  vmImage: 'ubuntu-latest'
 
 steps:
-  - bash: |
-      set -euo pipefail
-      case "${PYTHON_FEED:-}" in
-        ''|*YOUR_PROJECT*|*YOUR_FEED*|*'$('*)
-          echo '##vso[task.logissue type=error]Set pythonFeed to an existing Azure Artifacts feed. The default expects python-ci in this pipeline project.'
-          exit 1
-          ;;
-      esac
-    displayName: Validate Python feed setting
-    env:
-      PYTHON_FEED: $(pythonFeed)
-
   - task: UsePythonVersion@0
-    displayName: Use Python 3.12
     inputs:
       versionSpec: '3.12'
+    displayName: 'Use Python 3.12'
 
-  - bash: mkdir -p "$PIP_CACHE_DIR"
-    displayName: Prepare pip cache directory
-    env:
-      PIP_CACHE_DIR: $(pipCacheDir)
+  - script: |
+      python -m pip install --upgrade pip
+      pip install -r requirements.txt
+    displayName: 'Install Python Dependencies'
 
-  - task: Cache@2
-    displayName: Cache pip downloads
-    inputs:
-      key: 'pip | "$(Agent.OS)" | "3.12" | requirements.txt'
-      restoreKeys: |
-        pip | "$(Agent.OS)" | "3.12"
-      path: $(pipCacheDir)
+  - script: |
+      python -m playwright install --with-deps
+    displayName: 'Install Playwright Browsers'
 
-  - task: PipAuthenticate@1
-    displayName: Authenticate to the Python package feed
-    inputs:
-      artifactFeeds: $(pythonFeed)
-      onlyAddExtraIndex: false
-
-  - bash: |
-      set -euo pipefail
-
-      # Respect a configured pip CA bundle. Otherwise use Ubuntu's trust store.
-      export PIP_CERT="${PIP_CERT:-/etc/ssl/certs/ca-certificates.crt}"
-
-      if [[ -z "${PIP_INDEX_URL:-}" ]]; then
-        echo '##vso[task.logissue type=error]PipAuthenticate did not supply a package index. Check the feed configuration and pipeline permissions.'
-        exit 1
-      fi
-
-      python -m pip --version
-      if python -m pip install --retries 3 --timeout 60 \
-        -r requirements.txt pytest playwright pytest-html allure-pytest; then
-        exit 0
+  - script: |
+      if [ "$TEST_SUITE" = "all" ]; then
+        xvfb-run --auto-servernum --server-args='-screen 0, 1280x1024x24' pytest -s
       else
-        install_status=$?
+        xvfb-run --auto-servernum --server-args='-screen 0, 1280x1024x24' pytest -s -m "$TEST_SUITE"
       fi
-
-      # Diagnose the feed only after an install failure.
-      python - <<'PYTHON'
-      import base64
-      import os
-      import ssl
-      from urllib.error import HTTPError, URLError
-      from urllib.parse import unquote, urlsplit
-      from urllib.request import HTTPSHandler, HTTPRedirectHandler, Request, build_opener
-
-
-      class NoRedirect(HTTPRedirectHandler):
-          def redirect_request(self, req, fp, code, msg, headers, newurl):
-              return None
-
-
-      index = urlsplit(os.environ["PIP_INDEX_URL"])
-      if index.scheme != "https" or index.hostname != "pkgs.dev.azure.com" or not index.password:
-          print("Feed probe skipped. Expected an authenticated Azure Artifacts HTTPS index.")
-          raise SystemExit(0)
-
-      user = unquote(index.username or "")
-      password = unquote(index.password)
-      token = base64.b64encode(f"{user}:{password}".encode()).decode("ascii")
-      endpoint = f"https://pkgs.dev.azure.com{index.path.rstrip('/')}/pytest/"
-      request = Request(endpoint, headers={"Authorization": f"Basic {token}"})
-      opener = build_opener(
-          NoRedirect(), HTTPSHandler(context=ssl.create_default_context(cafile=os.environ["PIP_CERT"]))
-      )
-      try:
-          with opener.open(request, timeout=20) as response:
-              print(f"Azure Artifacts pytest endpoint returned HTTP {response.status}.")
-              print("Check PyPI upstream health and whether this feed exposes pytest versions.")
-      except HTTPError as error:
-          print(f"Azure Artifacts pytest endpoint returned HTTP {error.code}.")
-          if error.code in (401, 403):
-              print("Check the pipeline build identity's feed permissions.")
-          elif error.code == 404:
-              print("Verify the feed scope and name, PyPI upstream, and build identity permissions.")
-      except (URLError, TimeoutError) as error:
-          print(f"Azure Artifacts pytest endpoint could not be reached ({type(error).__name__}).")
-      PYTHON
-      exit "$install_status"
-    displayName: Install Python and reporting dependencies
-    workingDirectory: $(Build.SourcesDirectory)
-    env:
-      PIP_CACHE_DIR: $(pipCacheDir)
-
-  - bash: |
-      set -euo pipefail
-      python -m playwright install --with-deps "$BROWSER"
-    displayName: Install the selected Playwright browser
+    displayName: 'Run Playwright Tests'
     env:
       BROWSER: ${{ parameters.browser }}
-
-  - bash: |
-      set -euo pipefail
-      mkdir -p "$REPORTS_DIR"
-
-      pytest_args=(-s)
-      if [[ "$TEST_SUITE" != all ]]; then
-        pytest_args+=(-m "$TEST_SUITE")
-      fi
-
-      case "$REPORT_TYPE" in
-        html|both)
-          pytest_args+=("--html=$REPORTS_DIR/report.html" --self-contained-html)
-          ;;
-      esac
-
-      case "$REPORT_TYPE" in
-        allure|both)
-          pytest_args+=("--alluredir=$REPORTS_DIR/allure-results")
-          ;;
-      esac
-
-      # The project's browser fixtures read BROWSER and HEADLESS.
-      export HEADLESS="${HEADLESS,,}"
-      if [[ "$HEADLESS" == true ]]; then
-        python -m pytest "${pytest_args[@]}"
-      else
-        xvfb-run --auto-servernum --server-args="-screen 0 1280x1024x24" \
-          python -m pytest "${pytest_args[@]}"
-      fi
-    displayName: Run Playwright tests
-    workingDirectory: $(Build.SourcesDirectory)
-    env:
-      BROWSER: ${{ parameters.browser }}
-      HEADLESS: '${{ parameters.headless }}'
+      HEADLESS: ${{ parameters.headless }}
       TEST_SUITE: ${{ parameters.testSuite }}
-      REPORT_TYPE: ${{ parameters.reportType }}
-      REPORTS_DIR: $(reportsDir)
-
-  - ${{ if ne(parameters.reportType, 'html') }}:
-    - bash: |
-        set -euo pipefail
-        results_dir="$REPORTS_DIR/allure-results"
-        if [[ ! -d "$results_dir" ]] ||
-           [[ -z "$(find "$results_dir" -maxdepth 1 -type f -name '*-result.json' -print -quit)" ]]; then
-          echo "No Allure test results were produced."
-          exit 0
-        fi
-
-        java -version
-        npx --yes --package=allure-commandline@2 allure generate \
-          "$results_dir" --output "$REPORTS_DIR/allure-report" --clean
-      displayName: Generate Allure HTML report
-      condition: succeededOrFailed()
-      env:
-        REPORTS_DIR: $(reportsDir)
-
-  - bash: |
-      set -euo pipefail
-      if [[ -d "$REPORTS_DIR" ]] &&
-         [[ -n "$(find "$REPORTS_DIR" -type f -print -quit)" ]]; then
-        echo '##vso[task.setvariable variable=reportFilesFound]true'
-      else
-        echo 'No report files were produced. Skipping artifact publication.'
-      fi
-    displayName: Check for report files
-    condition: succeededOrFailed()
-    env:
-      REPORTS_DIR: $(reportsDir)
-
-  - task: PublishBuildArtifacts@1
-    displayName: Publish Playwright reports
-    condition: and(succeededOrFailed(), eq(variables['reportFilesFound'], 'true'))
-    inputs:
-      PathtoPublish: $(reportsDir)
-      ArtifactName: playwright-reports
-      publishLocation: Container
