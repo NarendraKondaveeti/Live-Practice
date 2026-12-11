@@ -45,9 +45,9 @@ steps:
     displayName: 'Use Python 3.12'
 
   - script: |
-      python -m pip install --upgrade pip
-      pip install -r requirements.txt
-      pip install pytest-html allure-pytest
+      python -m pip install --upgrade pip --timeout 60 --retries 5
+      pip install --timeout 60 --retries 5 -r requirements.txt
+      pip install --timeout 60 --retries 5 pytest-html allure-pytest
     displayName: 'Install Python & Reporting Dependencies'
 
   - script: |
@@ -55,20 +55,22 @@ steps:
     displayName: 'Install Playwright Browsers'
 
   - script: |
+      set -e
       mkdir -p reports/allure-results
 
-      REPORT_ARGS=""
+      report_args=""
       if [ "$REPORT_TYPE" = "html" ] || [ "$REPORT_TYPE" = "both" ]; then
-        REPORT_ARGS="$REPORT_ARGS --html=reports/report.html --self-contained-html"
+        report_args="${report_args} --html=reports/report.html --self-contained-html"
       fi
+
       if [ "$REPORT_TYPE" = "allure" ] || [ "$REPORT_TYPE" = "both" ]; then
-        REPORT_ARGS="$REPORT_ARGS --alluredir=reports/allure-results"
+        report_args="${report_args} --alluredir=reports/allure-results"
       fi
 
       if [ "$TEST_SUITE" = "all" ]; then
-        xvfb-run --auto-servernum --server-args='-screen 0, 1280x1024x24' pytest -s $REPORT_ARGS
+        xvfb-run --auto-servernum --server-args='-screen 0, 1280x1024x24' pytest -s ${report_args}
       else
-        xvfb-run --auto-servernum --server-args='-screen 0, 1280x1024x24' pytest -s -m "$TEST_SUITE" $REPORT_ARGS
+        xvfb-run --auto-servernum --server-args='-screen 0, 1280x1024x24' pytest -s -m "$TEST_SUITE" ${report_args}
       fi
     displayName: 'Run Playwright Tests with Reports'
     env:
