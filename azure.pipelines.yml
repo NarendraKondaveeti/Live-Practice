@@ -29,6 +29,7 @@ pool:
   vmImage: ubuntu-latest
 
 variables:
+  pythonFeed: 'YOUR_PROJECT/YOUR_FEED'
   pipCacheDir: $(Pipeline.Workspace)/.pip-cache
   reportsDir: $(Build.ArtifactStagingDirectory)/reports
   reportFilesFound: 'false'
@@ -51,6 +52,12 @@ steps:
       restoreKeys: |
         pip | "$(Agent.OS)" | "3.12"
       path: $(pipCacheDir)
+
+  - task: PipAuthenticate@1
+    displayName: Authenticate to the Python package feed
+    inputs:
+      artifactFeeds: $(pythonFeed)
+      onlyAddExtraIndex: false
 
   - bash: |
       set -euo pipefail
