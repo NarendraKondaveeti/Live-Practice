@@ -1,98 +1,152 @@
 parameters:
   - name: browser
-    displayName: 'Select Browser'
+    displayName: Select Browser
     type: string
     default: chromium
-    values:
-      - chromium
-      - firefox
-      - webkit
+    values: [chromium, firefox, webkit]
 
   - name: testSuite
-    displayName: 'Test Suite'
+    displayName: Test Suite
     type: string
     default: all
-    values:
-      - all
-      - smoke
-      - regression
-      - sanity
+    values: [all, smoke, regression, sanity]
 
   - name: headless
-    displayName: 'Run in Headless Mode'
+    displayName: Run in Headless Mode
     type: boolean
     default: false
 
   - name: reportType
-    displayName: 'Report Type'
+    displayName: Report Type
     type: string
     default: both
-    values:
-      - both
-      - html
-      - allure
+    values: [both, html, allure]
 
 trigger:
   - main
 
 pool:
-  vmImage: 'ubuntu-latest'
+  vmImage: ubuntu-latest
+
+variables:
+  pipCacheDir: $(Pipeline.Workspace)/.pip-cache
+  reportsDir: $(Build.ArtifactStagingDirectory)/reports
+  reportFilesFound: 'false'
 
 steps:
   - task: UsePythonVersion@0
+    displayName: Use Python 3.12
     inputs:
       versionSpec: '3.12'
-    displayName: 'Use Python 3.12'
+
+  - bash: mkdir -p "$PIP_CACHE_DIR"
+    displayName: Prepare pip cache directory
+    env:
+      PIP_CACHE_DIR: $(pipCacheDir)
 
   - task: Cache@2
+    displayName: Cache pip downloads
     inputs:
-      key: 'pip | "$(Agent.OS)" | requirements.txt'
+      key: 'pip | "$(Agent.OS)" | "3.12" | requirements.txt'
       restoreKeys: |
-        pip | "$(Agent.OS)"
-      path: $(Pipeline.Workspace)/.pip-cache
-    displayName: 'Cache Pip Packages'
+        pip | "$(Agent.OS)" | "3.12"
+      path: $(pipCacheDir)
 
-  - script: |
-        set -e
-        export PIP_CACHE_DIR="$(Pipeline.Workspace)/.pip-cache"
-        pip install --cache-dir "$PIP_CACHE_DIR" --retries 3 --timeout 60 -r requirements.txt
-        pip install --cache-dir "$PIP_CACHE_DIR" --retries 3 --timeout 60 pytest playwright pytest-html allure-pytest
-    displayName: 'Install Python & Reporting Dependencies'
+  - bash: |
+      set -euo pipefail
 
-  - script: |
-      set -e
-      python -m playwright install --with-deps
-    displayName: 'Install Playwright Browsers'
+      # Respect a configured pip CA bundle. Otherwise use Ubuntu's trust store.
+      export PIP_CERT="${PIP_CERT:-/etc/ssl/certs/ca-certificates.crt}"
 
-  - script: |
-      set -e
-      mkdir -p reports/allure-results
+      python -m pip --version
+      python -m pip install --retries 3 --timeout 60 \
+        -r requirements.txt pytest playwright pytest-html allure-pytest
+    displayName: Install Python and reporting dependencies
+    workingDirectory: $(Build.SourcesDirectory)
+    retryCountOnTaskFailure: 2
+    env:
+      PIP_CACHE_DIR: $(pipCacheDir)
 
-      report_args=""
-      if [ "$REPORT_TYPE" = "html" ] || [ "$REPORT_TYPE" = "both" ]; then
-        report_args="${report_args} --html=reports/report.html --self-contained-html"
-      fi
-
-      if [ "$REPORT_TYPE" = "allure" ] || [ "$REPORT_TYPE" = "both" ]; then
-        report_args="${report_args} --alluredir=reports/allure-results"
-      fi
-
-      if [ "$TEST_SUITE" = "all" ]; then
-        xvfb-run --auto-servernum --server-args='-screen 0, 1280x1024x24' pytest -s ${report_args}
-      else
-        xvfb-run --auto-servernum --server-args='-screen 0, 1280x1024x24' pytest -s -m "$TEST_SUITE" ${report_args}
-      fi
-    displayName: 'Run Playwright Tests with Reports'
+  - bash: |
+      set -euo pipefail
+      python -m playwright install --with-deps "$BROWSER"
+    displayName: Install the selected Playwright browser
     env:
       BROWSER: ${{ parameters.browser }}
-      HEADLESS: ${{ parameters.headless }}
+
+  - bash: |
+      set -euo pipefail
+      mkdir -p "$REPORTS_DIR"
+
+      pytest_args=(-s)
+      if [[ "$TEST_SUITE" != all ]]; then
+        pytest_args+=(-m "$TEST_SUITE")
+      fi
+
+      case "$REPORT_TYPE" in
+        html|both)
+          pytest_args+=("--html=$REPORTS_DIR/report.html" --self-contained-html)
+          ;;
+      esac
+
+      case "$REPORT_TYPE" in
+        allure|both)
+          pytest_args+=("--alluredir=$REPORTS_DIR/allure-results")
+          ;;
+      esac
+
+      # The project's browser fixtures read BROWSER and HEADLESS.
+      export HEADLESS="${HEADLESS,,}"
+      if [[ "$HEADLESS" == true ]]; then
+        python -m pytest "${pytest_args[@]}"
+      else
+        xvfb-run --auto-servernum --server-args="-screen 0 1280x1024x24" \
+          python -m pytest "${pytest_args[@]}"
+      fi
+    displayName: Run Playwright tests
+    workingDirectory: $(Build.SourcesDirectory)
+    env:
+      BROWSER: ${{ parameters.browser }}
+      HEADLESS: '${{ parameters.headless }}'
       TEST_SUITE: ${{ parameters.testSuite }}
       REPORT_TYPE: ${{ parameters.reportType }}
+      REPORTS_DIR: $(reportsDir)
+
+  - ${{ if ne(parameters.reportType, 'html') }}:
+    - bash: |
+        set -euo pipefail
+        results_dir="$REPORTS_DIR/allure-results"
+        if [[ ! -d "$results_dir" ]] ||
+           [[ -z "$(find "$results_dir" -maxdepth 1 -type f -name '*-result.json' -print -quit)" ]]; then
+          echo "No Allure test results were produced."
+          exit 0
+        fi
+
+        java -version
+        npx --yes --package=allure-commandline@2 allure generate \
+          "$results_dir" --output "$REPORTS_DIR/allure-report" --clean
+      displayName: Generate Allure HTML report
+      condition: succeededOrFailed()
+      env:
+        REPORTS_DIR: $(reportsDir)
+
+  - bash: |
+      set -euo pipefail
+      if [[ -d "$REPORTS_DIR" ]] &&
+         [[ -n "$(find "$REPORTS_DIR" -type f -print -quit)" ]]; then
+        echo '##vso[task.setvariable variable=reportFilesFound]true'
+      else
+        echo 'No report files were produced. Skipping artifact publication.'
+      fi
+    displayName: Check for report files
+    condition: succeededOrFailed()
+    env:
+      REPORTS_DIR: $(reportsDir)
 
   - task: PublishBuildArtifacts@1
-    condition: succeededOrFailed()
+    displayName: Publish Playwright reports
+    condition: and(succeededOrFailed(), eq(variables['reportFilesFound'], 'true'))
     inputs:
-      PathtoPublish: 'reports'
-      ArtifactName: 'playwright-reports'
-      publishLocation: 'Container'
-    displayName: 'Publish HTML & Allure Reports'
+      PathtoPublish: $(reportsDir)
+      ArtifactName: playwright-reports
+      publishLocation: Container
