@@ -1,26 +1,22 @@
-# Starter pipeline
-# Start with a minimal pipeline that you can customize to build and deploy your code.
-# Add steps that build, run tests, deploy, and more:
-# https://aka.ms/yaml
-
 parameters:
-- name: browser
-  displayName: "Select Browser"
-  type: string
-  default: chromium
-  values:
-    - chromium
-    - firefox
-    - webkit
+  - name: browser
+    displayName: "Select Browser"
+    type: string
+    default: chromium
+    values:
+      - chromium
+      - firefox
+      - webkit
 
-- name: testSuite
-  type: string
-  default: all
-  values:
-    - all
-    - smoke
-    - regression
-    - sanity
+  - name: testSuite
+    displayName: "Select Test Suite"
+    type: string
+    default: all
+    values:
+      - all
+      - smoke
+      - regression
+      - sanity
 
 trigger:
   - main
@@ -29,58 +25,139 @@ pool:
   vmImage: 'ubuntu-latest'
 
 steps:
+
+# Checkout repository
+- checkout: self
+  clean: true
+
+# Install Python
 - task: UsePythonVersion@0
   displayName: 'Use Python 3.12'
   inputs:
     versionSpec: '3.12'
+    addToPath: true
 
+# Verify repository structure
 - script: |
-    python -m pip install --upgrade pip
-    python -m playwright --version
+    echo "Current working directory"
+    pwd
+
+    echo "Repository files"
+    ls -la
+
+    echo "Searching for email script"
+    find . -iname "send_email.py"
+
+    echo "Python version"
     python --version
-    pip install -r requirements.txt
+
+  displayName: 'Verify Project Structure'
+
+# Install Python dependencies
+- script: |
+    set -e
+
+    python -m pip --version
+
+    python -m pip install \
+      --default-timeout=120 \
+      --retries=5 \
+      -r requirements.txt
+
+    python -m playwright --version
+    python -m pytest --version
+
   displayName: 'Install Python Dependencies'
 
+# Install Playwright browser
 - script: |
-    python -m playwright install --with-deps
-  displayName: 'Install Playwright Browsers'
+    set -e
 
+    python -m playwright install --with-deps ${{ parameters.browser }}
+
+  displayName: 'Install Playwright Browser'
+
+# Execute automation tests
 - script: |
+    set -e
+
     mkdir -p reports
 
     if [ "${{ parameters.testSuite }}" = "all" ]; then
-      pytest \
+
+      python -m pytest \
         --junitxml=reports/results.xml \
         --html=reports/report.html \
         --self-contained-html
+
     else
-      pytest \
-        -m ${{ parameters.testSuite }} \
+
+      python -m pytest \
+        -m "${{ parameters.testSuite }}" \
         --junitxml=reports/results.xml \
         --html=reports/report.html \
         --self-contained-html
+
     fi
-  displayName: Run Playwright Tests
+
+  displayName: 'Run Playwright Tests'
+
   env:
     BROWSER: ${{ parameters.browser }}
 
+# Publish test results
 - task: PublishTestResults@2
-  displayName: Publish Test Results
+  displayName: 'Publish Test Results'
+  condition: succeededOrFailed()
   inputs:
-    testResultsFormat: JUnit
+    testResultsFormat: 'JUnit'
     testResultsFiles: 'reports/results.xml'
     failTaskOnFailedTests: true
+    failTaskOnMissingResultsFile: false
+    testRunTitle: 'Playwright Automation Results'
 
-- task: PublishPipelineArtifact@1
-  displayName: Publish HTML Report
-  inputs:
-    targetPath: 'artifacts'
-    artifact: 'TestArtifacts'    
-
+# Check report availability
 - script: |
+    if [ -f "reports/report.html" ]; then
+      echo "##vso[task.setvariable variable=REPORT_EXISTS]true"
+    else
+      echo "HTML report was not generated"
+      echo "##vso[task.setvariable variable=REPORT_EXISTS]false"
+    fi
+
+  displayName: 'Check HTML Report'
+  condition: succeededOrFailed()
+
+# Publish HTML report
+- task: PublishPipelineArtifact@1
+  displayName: 'Publish HTML Report'
+  condition: and(succeededOrFailed(), eq(variables['REPORT_EXISTS'], 'true'))
+  inputs:
+    targetPath: '$(Build.SourcesDirectory)/reports'
+    artifact: 'TestArtifacts'
+    publishLocation: 'pipeline'
+
+# Send automation email
+- script: |
+    set -e
+
+    echo "Checking email script"
+
+    if [ ! -f "email/send_email.py" ]; then
+      echo "ERROR - Email script not found"
+      find . -iname "send_email.py"
+      exit 1
+    fi
+
+    echo "Sending automation email"
+
     python email/send_email.py
-  displayName: "Send Automation Email"
+
+  displayName: 'Send Automation Email'
   condition: always()
+
+  workingDirectory: '$(Build.SourcesDirectory)'
+
   env:
     EMAIL_SENDER: $(EMAIL_SENDER)
     EMAIL_PASSWORD: $(EMAIL_PASSWORD)
