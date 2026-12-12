@@ -1,87 +1,83 @@
-# Starter pipeline
-# Start with a minimal pipeline that you can customize to build and deploy your code.
-# Add steps that build, run tests, deploy, and more:
-# https://aka.ms/yaml
-
 parameters:
 - name: browser
-  displayName: "Select Browser"
+  displayName: 'Select Browser'
   type: string
   default: chromium
   values:
-    - chromium
-    - firefox
-    - webkit
+  - chromium
+  - firefox
+  - webkit
 
 - name: testSuite
+  displayName: 'Test Suite'
   type: string
   default: all
   values:
-    - all
-    - smoke
-    - regression
-    - sanity
+  - all
+  - smoke
+  - regression
+  - sanity
+
+- name: headless
+  displayName: 'Run in Headless Mode'
+  type: boolean
+  default: false
 
 trigger:
-  - main
+- main
 
 pool:
   vmImage: 'ubuntu-latest'
 
 steps:
+- checkout: self
+
 - task: UsePythonVersion@0
   displayName: 'Use Python 3.12'
   inputs:
     versionSpec: '3.12'
 
 - script: |
-    python -m pip install --upgrade pip
-    python -m playwright --version
-    python --version
-    pip install -r requirements.txt
+    python -m pip install --disable-pip-version-check --timeout 60 --retries 3 -r requirements.txt
   displayName: 'Install Python Dependencies'
+  workingDirectory: $(Build.SourcesDirectory)
 
 - script: |
-    python -m playwright install --with-deps
+    python -m playwright install --with-deps "$BROWSER"
   displayName: 'Install Playwright Browsers'
-
-- script: |
-    mkdir -p reports
-
-    if [ "${{ parameters.testSuite }}" = "all" ]; then
-      pytest \
-        --junitxml=reports/results.xml \
-        --html=reports/report.html \
-        --self-contained-html
-    else
-      pytest \
-        -m ${{ parameters.testSuite }} \
-        --junitxml=reports/results.xml \
-        --html=reports/report.html \
-        --self-contained-html
-    fi
-  displayName: Run Playwright Tests
+  workingDirectory: $(Build.SourcesDirectory)
   env:
     BROWSER: ${{ parameters.browser }}
 
-- task: PublishTestResults@2
-  displayName: Publish Test Results
-  inputs:
-    testResultsFormat: JUnit
-    testResultsFiles: 'reports/results.xml'
-    failTaskOnFailedTests: true
+- script: |
+    set -e
+    pytest_args=(-s)
 
-- task: PublishPipelineArtifact@1
-  displayName: Publish HTML Report
-  inputs:
-    targetPath: 'artifacts'
-    artifact: 'TestArtifacts'    
+    if [ "$TEST_SUITE" != "all" ]; then
+      pytest_args+=(-m "$TEST_SUITE")
+    fi
+
+    xvfb-run --auto-servernum \
+      --server-args='-screen 0, 1280x1024x24' \
+      python -m pytest "${pytest_args[@]}"
+  displayName: 'Run Playwright Tests'
+  workingDirectory: $(Build.SourcesDirectory)
+  env:
+    BROWSER: ${{ parameters.browser }}
+    HEADLESS: '${{ parameters.headless }}'
+    TEST_SUITE: ${{ parameters.testSuite }}
 
 - script: |
+    set -e
+
+    if [ ! -f email/send_email.py ]; then
+      echo "##[error]email/send_email.py is missing from the checked-out repository. Check the committed path and filename case."
+      exit 1
+    fi
+
     python email/send_email.py
-  displayName: "Send Automation Email"
+  displayName: 'Send Automation Email'
+  workingDirectory: $(Build.SourcesDirectory)
   condition: always()
   env:
-    EMAIL_SENDER: $(EMAIL_SENDER)
     EMAIL_PASSWORD: $(EMAIL_PASSWORD)
-    EMAIL_RECEIVERS: $(EMAIL_RECEIVERS)
